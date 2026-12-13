@@ -1,0 +1,61 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      FIREBASE_CONFIG: ${{ secrets.FIREBASE_CONFIG }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract zip and locate project
+        run: |
+          set -e
+          ZIP=$(ls ./*.zip 2>/dev/null | head -n1 || true)
+          if [ -n "$ZIP" ]; then
+            echo "Extracting $ZIP"
+            mkdir -p _src
+            unzip -q -o "$ZIP" -d _src
+            PKG=$(find _src -name package.json -not -path '*/node_modules/*' | head -n1)
+          else
+            PKG=$(find . -maxdepth 1 -name package.json | head -n1)
+          fi
+          if [ -z "$PKG" ]; then echo "ERROR: package.json পাওয়া যায়নি। জিপে প্রজেক্ট ফাইল আছে কি না দেখুন।"; exit 1; fi
+          APP_DIR=$(cd "$(dirname "$PKG")" && pwd)
+          echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
+          echo "Project folder: $APP_DIR"
+          ls -la "$APP_DIR"
+      - name: Firebase config or demo mode
+        run: |
+          cd "$APP_DIR"
+          if [ -n "$FIREBASE_CONFIG" ]; then
+            printf 'export const firebaseConfig=%s;\n' "$FIREBASE_CONFIG" > public/js/config.js
+            echo "Using Firebase config from secret"
+          else
+            cp demo.html public/index.html
+            echo "No FIREBASE_CONFIG secret: building DEMO app"
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Add Android platform
+        run: |
+          cd "$APP_DIR"
+          npm install
+          npx cap add android
+          npx cap sync android
+      - name: Build debug APK
+        run: |
+          cd "$APP_DIR/android"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recharge-hub-apk
+          path: ${{ env.APP_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          
